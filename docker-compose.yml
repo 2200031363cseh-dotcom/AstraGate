@@ -1,0 +1,37 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment: {POSTGRES_USER: astragate, POSTGRES_DB: astragate, POSTGRES_PASSWORD: "${DB_PASSWORD:?run deploy/make-env.py first}"}
+    volumes: [db:/var/lib/postgresql/data]
+    networks: [inside]
+    healthcheck: {test: ["CMD-SHELL", "pg_isready -U astragate"], interval: 5s, retries: 20}
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on: {db: {condition: service_healthy}}
+    environment:
+      ASTRAGATE_DATABASE_URL: "postgresql://astragate:${DB_PASSWORD}@db:5432/astragate"
+      ASTRAGATE_MASTER_KEY: "${MASTER_KEY:?run deploy/make-env.py first}"
+      ASTRAGATE_PUBLIC_URL: "https://${DOMAIN:?run deploy/make-env.py first}"
+      ASTRAGATE_WORKERS: "${WORKERS:-2}"
+      # Safe here: only the web container below can reach this port.
+      ASTRAGATE_TRUSTED_PROXY: "*"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes: [data:/data]
+    networks: [inside, outside]
+  web:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [app]
+    ports: ["80:80", "443:443"]
+    environment: {DOMAIN: "${DOMAIN}"}
+    volumes: ["./deploy/Caddyfile:/etc/caddy/Caddyfile:ro", "caddy:/data"]
+    networks: [outside]
+networks:
+  inside: {internal: true}
+  outside:
+volumes: {db: , data: , caddy: }
